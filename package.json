@@ -1,0 +1,1 @@
+{"dependencies":{"bcryptjs":"^2.4.3","better-sqlite3":"^12.2.0","express":"^4.19.2","multer":"^1.4.5-lts.1"},"description":"Tracky — suivi de commandes pour petits commerces et artisans (SaaS multi-boutiques)","engines":{"node":">=20"},"main":"server.js","name":"tracky","scripts":{"seed":"node seed.js","start":"node server.js"},"type":"commonjs","version":"1.0.0"}
