@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS shops (
   name          TEXT NOT NULL DEFAULT '',
   trade         TEXT NOT NULL DEFAULT 'reparation',
   mode          TEXT NOT NULL DEFAULT 'depot',
+  currency      TEXT NOT NULL DEFAULT 'CAD',
   phone         TEXT NOT NULL DEFAULT '',
   address       TEXT NOT NULL DEFAULT '',
   logo          TEXT,
@@ -86,11 +87,14 @@ CREATE TABLE IF NOT EXISTS job_parts (
   qty     INTEGER NOT NULL DEFAULT 1
 );
 `);
+// Migration douce : colonne currency pour les bases créées avant son ajout
+try { db.exec("ALTER TABLE shops ADD COLUMN currency TEXT NOT NULL DEFAULT 'CAD'"); } catch (e) { /* déjà présente */ }
 
 // ---------------------------------------------------------------- constantes métier
 const TRADES = {
   reparation:   { label: 'Réparation',   prefix: 'REP' },
   mecanique:    { label: 'Mécanique',    prefix: 'MEC' },
+  lavage:       { label: 'Lavage auto',  prefix: 'LAV' },
   couture:      { label: 'Couture',      prefix: 'COU' },
   cordonnerie:  { label: 'Cordonnerie',  prefix: 'COR' },
   boulangerie:  { label: 'Boulangerie',  prefix: 'BOU' },
@@ -125,8 +129,14 @@ function esc(s) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
-function money(cents) {
-  return (Number(cents || 0) / 100).toFixed(2).replace('.', ',') + ' $';
+const CURRENCIES = {
+  CAD: { label: 'Dollar canadien ($)',   symbol: '$' },
+  EUR: { label: 'Euro (€)',              symbol: '€' },
+  MAD: { label: 'Dirham marocain (درهم)', symbol: 'درهم' },
+};
+function money(cents, currency) {
+  const sym = (CURRENCIES[currency] || CURRENCIES.CAD).symbol;
+  return (Number(cents || 0) / 100).toFixed(2).replace('.', ',') + ' ' + sym;
 }
 function toCents(v) {
   const n = parseFloat(String(v || '0').replace(',', '.'));
@@ -348,7 +358,7 @@ app.get('/suivi/:code', (req, res) => {
     ${job.photo ? `<figure class="trackphoto-wrap"><img class="trackphoto" src="/uploads/${esc(job.photo)}" alt="Photo de votre ${shop.mode === 'livraison' ? 'commande' : 'article'}"><figcaption>${shop.mode === 'livraison' ? 'Votre commande' : 'Votre article'}</figcaption></figure>` : ''}
     <div class="stepper">${steps}</div>
     ${balance > 0
-      ? `<p class="balance">Reste à payer : <strong>${esc(money(balance))}</strong></p>`
+      ? `<p class="balance">Reste à payer : <strong>${esc(money(balance, shop.currency))}</strong></p>`
       : `<p class="balance ok">Montant réglé. Merci !</p>`}
   </section>`;
   res.send(layout({ title: 'Suivi ' + code, shop, pub: true, body }));
@@ -359,6 +369,8 @@ function authForm(mode, err, values = {}) {
   const isSignup = mode === 'signup';
   const tradeOpts = Object.entries(TRADES)
     .map(([k, v]) => `<option value="${k}" ${values.trade === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('');
+  const currencyOpts = Object.entries(CURRENCIES)
+    .map(([k, v]) => `<option value="${k}" ${values.currency === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('');
   const body = `
   <section class="card narrow">
     <h2>${isSignup ? 'Créer le compte de votre commerce' : 'Se connecter'}</h2>
@@ -376,6 +388,9 @@ function authForm(mode, err, values = {}) {
           <option value="depot" ${values.mode === 'livraison' ? '' : 'selected'}>Dépôt / service — le client dépose un bien</option>
           <option value="livraison" ${values.mode === 'livraison' ? 'selected' : ''}>Commande / livraison — le client commande à livrer</option>
         </select>
+      </label>
+      <label>Devise
+        <select name="currency">${currencyOpts}</select>
       </label>` : ''}
       <label>Courriel
         <input name="email" type="email" required value="${esc(values.email || '')}" autocomplete="email">
@@ -394,7 +409,7 @@ function authForm(mode, err, values = {}) {
 
 app.get('/inscription', (req, res) => res.send(authForm('signup')));
 app.post('/inscription', (req, res) => {
-  const { name, trade, mode, email, password } = req.body;
+  const { name, trade, mode, currency, email, password } = req.body;
   const cleanEmail = String(email || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return res.status(400).send(authForm('signup', "Le courriel n'est pas valide.", req.body));
@@ -407,9 +422,10 @@ app.post('/inscription', (req, res) => {
   }
   const hash = bcrypt.hashSync(String(password), 12);
   const info = db.prepare(
-    'INSERT INTO shops (email, password_hash, name, trade, mode) VALUES (?, ?, ?, ?, ?)'
+    'INSERT INTO shops (email, password_hash, name, trade, mode, currency) VALUES (?, ?, ?, ?, ?, ?)'
   ).run(cleanEmail, hash, String(name || '').trim(),
-        TRADES[trade] ? trade : 'reparation', mode === 'livraison' ? 'livraison' : 'depot');
+        TRADES[trade] ? trade : 'reparation', mode === 'livraison' ? 'livraison' : 'depot',
+        CURRENCIES[currency] ? currency : 'CAD');
   startSession(res, info.lastInsertRowid);
   res.redirect('/app');
 });
@@ -460,7 +476,7 @@ app.get('/app', requireAuth, (req, res) => {
   <div class="stats">
     <div class="stat"><strong>${active}</strong><span>commandes actives aujourd'hui</span></div>
     <div class="stat"><strong>${ready}</strong><span>${shop.mode === 'livraison' ? 'en livraison' : 'prêtes'}</span></div>
-    <div class="stat"><strong>${esc(money(collected))}</strong><span>encaissé aujourd'hui (acomptes)</span></div>
+    <div class="stat"><strong>${esc(money(collected, shop.currency))}</strong><span>encaissé aujourd'hui (acomptes)</span></div>
   </div>
   <p><a class="btn big" href="/commandes/nouvelle">+ Nouvelle ${shop.mode === 'livraison' ? 'commande' : 'commande / dépôt'}</a></p>
   <section class="card"><h2>Récentes</h2>${rows || '<p class="muted">Aucune commande pour le moment.</p>'}</section>
@@ -570,7 +586,7 @@ app.get('/commandes/:id', requireAuth, (req, res) => {
     <h2>${esc(job.code)} — ${esc(job.client_name)}</h2>
     <p class="muted">${esc(job.description)}</p>
     ${job.photo ? `<h3>Photo du produit</h3><img class="jobphoto" src="/uploads/${esc(job.photo)}" alt="Photo du produit">` : ''}
-    <p>Prix : <strong>${esc(money(job.price_cents))}</strong> · Acompte : <strong>${esc(money(job.deposit_cents))}</strong> · Reste à payer : <strong>${esc(money(balance))}</strong></p>
+    <p>Prix : <strong>${esc(money(job.price_cents, shop.currency))}</strong> · Acompte : <strong>${esc(money(job.deposit_cents, shop.currency))}</strong> · Reste à payer : <strong>${esc(money(balance, shop.currency))}</strong></p>
     <p>Statut actuel : <span class="badge big">${esc(statuses[job.status_idx])}</span></p>
     ${next ? `<form method="post" action="/commandes/${job.id}/statut"><button class="btn big" type="submit">Passer à « ${esc(next)} »</button></form>` : '<p class="flash ok">Commande terminée.</p>'}
     <h3>Avertir le client</h3>
@@ -629,7 +645,7 @@ app.get('/stock', requireAuth, (req, res) => {
   if (shop.mode !== 'depot') return res.redirect('/app');
   const parts = db.prepare('SELECT * FROM parts WHERE shop_id = ? ORDER BY name').all(shop.id);
   const rows = parts.map(p => `
-    <div class="jobrow"><span><strong>${esc(p.name)}</strong><br><small class="muted">${esc(money(p.unit_price_cents))} / unité</small></span>
+    <div class="jobrow"><span><strong>${esc(p.name)}</strong><br><small class="muted">${esc(money(p.unit_price_cents, shop.currency))} / unité</small></span>
       <span class="qtyctl">
         <form method="post" action="/stock/${p.id}/qte"><input type="hidden" name="delta" value="-1"><button class="btn ghost sm">−</button></form>
         <strong>${p.qty}</strong>
@@ -669,6 +685,8 @@ app.get('/compte', requireAuth, (req, res) => {
   const planLabel = { essai: `Essai gratuit — ${ti.remaining} jour(s) restant(s)`, actif: 'Actif', expire: 'Expiré' }[ti.plan];
   const tradeOpts = Object.entries(TRADES)
     .map(([k, v]) => `<option value="${k}" ${shop.trade === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('');
+  const currencyOpts = Object.entries(CURRENCIES)
+    .map(([k, v]) => `<option value="${k}" ${shop.currency === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('');
   const body = `
   <h1>Mon compte</h1>
   ${flash(req.query.ok ? 'Profil enregistré.' : null, req.query.err)}
@@ -685,6 +703,7 @@ app.get('/compte', requireAuth, (req, res) => {
         <input name="logo" type="file" accept="image/*"></label>
       <label>Nom du commerce <input name="name" required value="${esc(shop.name)}"></label>
       <label>Métier <select name="trade">${tradeOpts}</select></label>
+      <label>Devise <select name="currency">${currencyOpts}</select></label>
       <label>Type de fonctionnement
         <select name="mode">
           <option value="depot" ${shop.mode === 'depot' ? 'selected' : ''}>Dépôt / service</option>
@@ -701,15 +720,15 @@ app.get('/compte', requireAuth, (req, res) => {
 app.post('/compte', requireAuth, upload.single('logo'), (req, res) => {
   const shop = req.shop;
   const b = req.body;
-  db.prepare(`UPDATE shops SET name = ?, trade = ?, mode = ?, phone = ?, address = ?
+  db.prepare(`UPDATE shops SET name = ?, trade = ?, mode = ?, currency = ?, phone = ?, address = ?
               ${req.file ? ', logo = ?' : ''} WHERE id = ?`)
     .run(...(req.file
       ? [String(b.name || '').trim() || shop.name, TRADES[b.trade] ? b.trade : shop.trade,
-         b.mode === 'livraison' ? 'livraison' : 'depot', String(b.phone || '').trim(),
-         String(b.address || '').trim(), req.file.filename, shop.id]
+         b.mode === 'livraison' ? 'livraison' : 'depot', CURRENCIES[b.currency] ? b.currency : shop.currency,
+         String(b.phone || '').trim(), String(b.address || '').trim(), req.file.filename, shop.id]
       : [String(b.name || '').trim() || shop.name, TRADES[b.trade] ? b.trade : shop.trade,
-         b.mode === 'livraison' ? 'livraison' : 'depot', String(b.phone || '').trim(),
-         String(b.address || '').trim(), shop.id]));
+         b.mode === 'livraison' ? 'livraison' : 'depot', CURRENCIES[b.currency] ? b.currency : shop.currency,
+         String(b.phone || '').trim(), String(b.address || '').trim(), shop.id]));
   res.redirect('/compte?ok=1');
 });
 
