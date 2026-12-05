@@ -132,11 +132,24 @@ function esc(s) {
 const CURRENCIES = {
   CAD: { label: 'Dollar canadien ($)',   symbol: '$' },
   EUR: { label: 'Euro (€)',              symbol: '€' },
-  MAD: { label: 'Dirham marocain (درهم)', symbol: 'درهم' },
+  MAD: { label: 'Dirham marocain (Dh)', symbol: 'Dh' },
 };
 function money(cents, currency) {
   const sym = (CURRENCIES[currency] || CURRENCIES.CAD).symbol;
   return (Number(cents || 0) / 100).toFixed(2).replace('.', ',') + ' ' + sym;
+}
+// Tarifs d'abonnement (en cents) : prix mensuel, et prix mensuel réduit dès 3 mois
+const PRICING = {
+  CAD: { monthly: 799,  discounted: 599 },
+  EUR: { monthly: 599,  discounted: 399 },
+  MAD: { monthly: 2499, discounted: 2299 },
+};
+function priceFor(currency, months) {
+  const p = PRICING[currency] || PRICING.CAD;
+  return months === 1 ? p.monthly : p.discounted * months;
+}
+function durationLabel(m) {
+  return m === 1 ? '1 mois' : m === 12 ? '1 an' : m + ' mois';
 }
 function toCents(v) {
   const n = parseFloat(String(v || '0').replace(',', '.'));
@@ -295,6 +308,14 @@ app.get('/', (req, res) => {
       <input name="code" placeholder="Code de suivi (ex. REP-1001)" required>
       <button class="btn" type="submit">Suivre</button>
     </form>
+  </section>
+  <section class="card">
+    <h2>Tarifs simples</h2>
+    <p class="muted">Après l'essai gratuit de 30 jours. Dès 3 mois, le prix par mois baisse de 2.</p>
+    <table class="prices">
+      <tr><th>Durée</th><th>CAD</th><th>EUR</th><th>MAD</th></tr>
+      ${[1, 3, 6, 12].map(m => `<tr><td>${durationLabel(m)}</td><td>${esc(money(priceFor('CAD', m), 'CAD'))}</td><td>${esc(money(priceFor('EUR', m), 'EUR'))}</td><td>${esc(money(priceFor('MAD', m), 'MAD'))}</td></tr>`).join('')}
+    </table>
   </section>`;
   res.send(layout({ title: 'Accueil', body }));
 });
@@ -694,6 +715,11 @@ app.get('/compte', requireAuth, (req, res) => {
     <h2>Abonnement</h2>
     <p>Plan : <strong>${esc(planLabel)}</strong></p>
     <p class="muted">Début du plan : ${esc(fmtDate(shop.plan_start))} · Membre depuis le ${esc(fmtDate(shop.created_at))}</p>
+    <table class="prices">
+      <tr><th>Durée</th><th>Prix (${esc((CURRENCIES[shop.currency] || CURRENCIES.CAD).symbol)})</th></tr>
+      ${[1, 3, 6, 12].map(m => `<tr><td>${durationLabel(m)}</td><td>${esc(money(priceFor(shop.currency, m), shop.currency))}</td></tr>`).join('')}
+    </table>
+    <p class="muted">Pour activer ou renouveler : payez, puis contactez Tracky — l'activation se fait sous 24 h.</p>
   </section>
   <section class="card">
     <h2>Profil du commerce</h2>
