@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS job_parts (
 `);
 // Migration douce : colonne currency pour les bases créées avant son ajout
 try { db.exec("ALTER TABLE shops ADD COLUMN currency TEXT NOT NULL DEFAULT 'CAD'"); } catch (e) { /* déjà présente */ }
+try { db.exec('ALTER TABLE shops ADD COLUMN plan_months INTEGER'); } catch (e) { /* déjà présente */ }
 
 // ---------------------------------------------------------------- constantes métier
 const TRADES = {
@@ -166,32 +167,44 @@ function fmtDate(sql) {
 function todayStr() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' }); // YYYY-MM-DD
 }
+function planStart(shop) { return new Date(String(shop.plan_start).replace(' ', 'T') + 'Z'); }
+// Date de fin du plan courant : essai = début + 30 j ; actif payé = début + durée achetée (mois)
+function planExpiry(shop) {
+  const start = planStart(shop);
+  if (shop.plan === 'essai') return new Date(start.getTime() + TRIAL_DAYS * 86400000);
+  if (shop.plan === 'actif' && shop.plan_months) {
+    const d = new Date(start);
+    d.setMonth(d.getMonth() + Number(shop.plan_months));
+    return d;
+  }
+  if (shop.plan === 'expire') return start;
+  return null;
+}
 function trialInfo(shop) {
-  const start = new Date(String(shop.plan_start).replace(' ', 'T') + 'Z');
+  const start = planStart(shop);
   const elapsed = Math.floor((Date.now() - start.getTime()) / 86400000);
   const remaining = Math.max(0, TRIAL_DAYS - elapsed);
   let plan = shop.plan;
-  if (plan === 'essai' && remaining <= 0) plan = 'expire';
-  return { plan, remaining, elapsed };
+  const expiry = planExpiry(shop);
+  if ((plan === 'essai' && remaining <= 0) || (plan === 'actif' && expiry && Date.now() > expiry.getTime())) plan = 'expire';
+  return { plan, remaining, elapsed, expiry };
+}
+function fmtDateObj(d) {
+  return d ? d.toLocaleDateString('fr-CA', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
 }
 // Délai de grâce après l'expiration, puis suspension du compte (données conservées)
 const GRACE_DAYS = 5;
 function accessInfo(shop) {
   const ti = trialInfo(shop);
   let expiredAt = null;
-  if (ti.plan === 'expire') {
-    const start = new Date(String(shop.plan_start).replace(' ', 'T') + 'Z');
-    expiredAt = shop.plan === 'essai'
-      ? new Date(start.getTime() + TRIAL_DAYS * 86400000)
-      : start;
-  }
+  if (ti.plan === 'expire') expiredAt = ti.expiry || planStart(shop);
   let graceLeft = null, blocked = false;
   if (expiredAt) {
     const msLeft = expiredAt.getTime() + GRACE_DAYS * 86400000 - Date.now();
     graceLeft = Math.max(0, Math.ceil(msLeft / 86400000));
     blocked = msLeft <= 0;
   }
-  return { plan: ti.plan, expiredAt, graceLeft, blocked };
+  return { plan: ti.plan, expiredAt, graceLeft, blocked, expiry: ti.expiry };
 }
 // Contact d'activation (WhatsApp du propriétaire de la plateforme)
 const WHATSAPP_NUMBER = '14385318380';
@@ -555,9 +568,9 @@ app.get('/app', requireAuth, (req, res) => {
   const ti = trialInfo(shop);
   const ai = accessInfo(shop);
   const planNote = ti.plan === 'actif'
-    ? '<div class="flash ok">Abonnement actif. Merci !</div>'
+    ? `<div class="flash ok">Abonnement actif${ti.expiry ? ` jusqu'au ${esc(fmtDateObj(ti.expiry))}` : ''}. Merci !</div>`
     : ti.plan === 'expire'
-      ? `<div class="flash err">Votre essai gratuit est terminé. Il vous reste <strong>${ai.graceLeft} jour(s)</strong> pour activer avant la suspension du compte (vos données seront conservées). <a href="${waLink(shop)}" target="_blank" rel="noopener"><strong>Activer sur WhatsApp</strong></a></div>`
+      ? `<div class="flash err">${shop.plan === 'actif' ? 'Votre abonnement est terminé.' : 'Votre essai gratuit est terminé.'} Il vous reste <strong>${ai.graceLeft} jour(s)</strong> pour activer avant la suspension du compte (vos données seront conservées). <a href="${waLink(shop)}" target="_blank" rel="noopener"><strong>Activer sur WhatsApp</strong></a></div>`
       : `<div class="flash ok">Essai gratuit : il vous reste <strong>${ti.remaining} jour(s)</strong>.</div>`;
   const rows = recent.map(j => `
     <a class="jobrow" href="/commandes/${j.id}">
@@ -785,7 +798,11 @@ app.post('/stock/:id/qte', requireAuth, (req, res) => {
 app.get('/compte', requireAuth, (req, res) => {
   const shop = req.shop;
   const ti = trialInfo(shop);
-  const planLabel = { essai: `Essai gratuit — ${ti.remaining} jour(s) restant(s)`, actif: 'Actif', expire: 'Expiré' }[ti.plan];
+  const planLabel = {
+    essai: `Essai gratuit — ${ti.remaining} jour(s) restant(s)`,
+    actif: shop.plan_months && ti.expiry ? `Actif — jusqu'au ${fmtDateObj(ti.expiry)}` : 'Actif',
+    expire: 'Expiré',
+  }[ti.plan];
   const tradeOpts = Object.entries(TRADES)
     .map(([k, v]) => `<option value="${k}" ${shop.trade === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('');
   const currencyOpts = Object.entries(CURRENCIES)
@@ -857,14 +874,21 @@ app.get('/admin', (req, res) => {
       <button class="btn big block">Entrer</button></form></section>` }));
   }
   const shops = db.prepare('SELECT * FROM shops ORDER BY id').all();
+  const planOpts = [
+    ['essai', 'essai (30 j)'], ['actif', 'actif (sans date)'],
+    ['actif1', 'actif — 1 mois'], ['actif3', 'actif — 3 mois'],
+    ['actif6', 'actif — 6 mois'], ['actif12', 'actif — 1 an'], ['expire', 'expire'],
+  ];
   const rows = shops.map(s => {
     const ti = trialInfo(s);
+    const curVal = s.plan === 'actif' && s.plan_months ? `actif${s.plan_months}` : s.plan;
+    const until = ti.expiry && s.plan !== 'expire' ? ` · jusqu'au ${esc(fmtDateObj(ti.expiry))}` : '';
     return `<div class="jobrow"><span><strong>${esc(s.name)}</strong> — ${esc(s.email)}<br>
-      <small class="muted">${esc(TRADES[s.trade].label)} · ${esc(s.mode)} · plan effectif : ${esc(ti.plan)} (${ti.remaining} j d'essai restants)${accessInfo(s).blocked ? ' · <strong>SUSPENDU</strong>' : ''}</small></span>
+      <small class="muted">${esc(TRADES[s.trade].label)} · ${esc(s.mode)} · plan effectif : ${esc(ti.plan)}${s.plan === 'essai' ? ` (${ti.remaining} j d'essai restants)` : ''}${until}${accessInfo(s).blocked ? ' · <strong>SUSPENDU</strong>' : ''}</small></span>
       <form method="post" action="/admin/plan" class="row">
         <input type="hidden" name="shop_id" value="${s.id}">
         <select name="plan">
-          ${['essai', 'actif', 'expire'].map(p => `<option value="${p}" ${s.plan === p ? 'selected' : ''}>${p}</option>`).join('')}
+          ${planOpts.map(([v, l]) => `<option value="${v}" ${curVal === v ? 'selected' : ''}>${l}</option>`).join('')}
         </select>
         <button class="btn sm">Appliquer</button>
       </form></div>`;
@@ -879,9 +903,16 @@ app.post('/admin/connexion', (req, res) => {
 });
 app.post('/admin/plan', (req, res) => {
   if (!adminAuthed(req)) return res.status(403).send('Interdit');
-  const plan = ['essai', 'actif', 'expire'].includes(req.body.plan) ? req.body.plan : 'essai';
-  db.prepare("UPDATE shops SET plan = ?, plan_start = datetime('now') WHERE id = ?")
-    .run(plan, req.body.shop_id);
+  const v = String(req.body.plan || 'essai');
+  let plan = 'essai', months = null;
+  if (v === 'expire') plan = 'expire';
+  else if (v.startsWith('actif')) {
+    plan = 'actif';
+    const n = Number(v.slice(5));
+    months = [1, 3, 6, 12].includes(n) ? n : null;
+  }
+  db.prepare("UPDATE shops SET plan = ?, plan_months = ?, plan_start = datetime('now') WHERE id = ?")
+    .run(plan, months, req.body.shop_id);
   res.redirect('/admin');
 });
 
