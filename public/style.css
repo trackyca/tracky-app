@@ -82,3 +82,9 @@ input:focus,select:focus{outline:2px solid var(--teal);border-color:var(--teal)}
 .prices th,.prices td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:.95rem}
 .prices th{color:var(--muted);font-weight:600}
 .flash.warn{background:#fff3d6;border:1.5px solid #e8a93e;color:#6b4e00;font-weight:600}
+.dayrow{display:flex;align-items:center;gap:10px;padding:5px 0;border-bottom:1px solid var(--line,#e5e7eb)}
+.dayrow:last-child{border-bottom:none}
+.daydate{width:44px;color:var(--muted,#6b7280);font-size:.85em}
+.daybar{flex:1;background:#eef2f1;border-radius:99px;height:10px;overflow:hidden}
+.daybar i{display:block;height:100%;background:var(--teal,#0e7c86);border-radius:99px}
+.daynums{font-size:.9em;white-space:nowrap}
