@@ -517,6 +517,37 @@ app.get('/app', requireAuth, (req, res) => {
   const collected = db.prepare(
     "SELECT COALESCE(SUM(deposit_cents),0) s FROM jobs WHERE shop_id = ? AND date(created_at) = ?"
   ).get(shop.id, today).s;
+  // ---- Vue d'ensemble du commerce (activité) ----
+  const month = today.slice(0, 7);
+  const collectedExpr = 'CASE WHEN status_idx = 3 THEN price_cents ELSE deposit_cents END';
+  const totalCollected = db.prepare(
+    `SELECT COALESCE(SUM(${collectedExpr}),0) s FROM jobs WHERE shop_id = ?`
+  ).get(shop.id).s;
+  const monthCollected = db.prepare(
+    `SELECT COALESCE(SUM(${collectedExpr}),0) s FROM jobs WHERE shop_id = ? AND strftime('%Y-%m', created_at) = ?`
+  ).get(shop.id, month).s;
+  const todayCollected = db.prepare(
+    `SELECT COALESCE(SUM(${collectedExpr}),0) s FROM jobs WHERE shop_id = ? AND date(created_at) = ?`
+  ).get(shop.id, today).s;
+  const outstanding = db.prepare(
+    'SELECT COALESCE(SUM(price_cents - deposit_cents),0) s FROM jobs WHERE shop_id = ? AND status_idx < 3'
+  ).get(shop.id).s;
+  const totalJobs = db.prepare('SELECT COUNT(*) c FROM jobs WHERE shop_id = ?').get(shop.id).c;
+  const delivered = db.prepare('SELECT COUNT(*) c FROM jobs WHERE shop_id = ? AND status_idx = 3').get(shop.id).c;
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+    const dj = db.prepare('SELECT COUNT(*) c FROM jobs WHERE shop_id = ? AND date(created_at) = ?').get(shop.id, d).c;
+    const dc = db.prepare(
+      `SELECT COALESCE(SUM(${collectedExpr}),0) s FROM jobs WHERE shop_id = ? AND date(created_at) = ?`
+    ).get(shop.id, d).s;
+    days.push({ d, dj, dc });
+  }
+  const maxDay = Math.max(1, ...days.map(x => x.dc));
+  const activityRows = days.map(x => `
+    <div class="dayrow"><span class="daydate">${esc(x.d.slice(5))}</span>
+      <span class="daybar"><i style="width:${Math.round(x.dc / maxDay * 100)}%"></i></span>
+      <span class="daynums">${x.dj} cmd · ${esc(money(x.dc, shop.currency))}</span></div>`).join('');
   const recent = db.prepare(
     'SELECT * FROM jobs WHERE shop_id = ? ORDER BY id DESC LIMIT 8'
   ).all(shop.id);
@@ -537,12 +568,21 @@ app.get('/app', requireAuth, (req, res) => {
   <h1>${esc(shop.name)}</h1>
   ${planNote}
   <div class="stats">
-    <div class="stat"><strong>${active}</strong><span>commandes actives aujourd'hui</span></div>
-    <div class="stat"><strong>${ready}</strong><span>${shop.mode === 'livraison' ? 'en livraison' : 'prêtes'}</span></div>
-    <div class="stat"><strong>${esc(money(collected, shop.currency))}</strong><span>encaissé aujourd'hui (acomptes)</span></div>
+    <div class="stat"><strong>${esc(money(totalCollected, shop.currency))}</strong><span>total encaissé</span></div>
+    <div class="stat"><strong>${esc(money(monthCollected, shop.currency))}</strong><span>encaissé ce mois</span></div>
+    <div class="stat"><strong>${esc(money(todayCollected, shop.currency))}</strong><span>encaissé aujourd'hui</span></div>
+    <div class="stat"><strong>${esc(money(outstanding, shop.currency))}</strong><span>reste à encaisser</span></div>
   </div>
+  <div class="stats">
+    <div class="stat"><strong>${totalJobs}</strong><span>commandes au total</span></div>
+    <div class="stat"><strong>${active}</strong><span>actives aujourd'hui</span></div>
+    <div class="stat"><strong>${ready}</strong><span>${shop.mode === 'livraison' ? 'en livraison' : 'prêtes'}</span></div>
+    <div class="stat"><strong>${delivered}</strong><span>${shop.mode === 'livraison' ? 'livrées' : 'terminées'}</span></div>
+  </div>
+  <section class="card"><h2>Activité — 7 derniers jours</h2>${activityRows}</section>
   <p><a class="btn big" href="/commandes/nouvelle">+ Nouvelle ${shop.mode === 'livraison' ? 'commande' : 'commande / dépôt'}</a></p>
-  <section class="card"><h2>Récentes</h2>${rows || '<p class="muted">Aucune commande pour le moment.</p>'}</section>
+  <section class="card"><h2>Récentes</h2>${rows || '<p class="muted">Aucune commande pour le moment.</p>'}
+    <p><a href="/commandes">Toutes les commandes →</a></p></section>
   <form method="post" action="/deconnexion"><button class="btn ghost" type="submit">Se déconnecter</button></form>`;
   res.send(layout({ title: 'Accueil', shop, body }));
 });
