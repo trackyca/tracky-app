@@ -564,8 +564,8 @@ function jobForm(shop, err, v = {}) {
         </label>
         <p class="tiny">Prenez une photo avec votre téléphone au moment de la réception : votre client la verra en haut de sa page de suivi et reconnaîtra son ${shop.mode === 'livraison' ? 'produit' : 'article'}.</p>
       </div>
-      <label>Prix total ($) <input name="price" inputmode="decimal" value="${esc(v.price || '')}" placeholder="0,00"></label>
-      <label>Acompte payé ($) <input name="deposit" inputmode="decimal" value="${esc(v.deposit || '')}" placeholder="0,00"></label>
+      <label>Prix total (${esc(CURRENCIES[shop.currency].symbol)}) <input name="price" inputmode="decimal" value="${esc(v.price || '')}" placeholder="0,00"></label>
+      <label>Acompte payé (${esc(CURRENCIES[shop.currency].symbol)}) <input name="deposit" inputmode="decimal" value="${esc(v.deposit || '')}" placeholder="0,00"></label>
       <button class="btn big block" type="submit">Enregistrer</button>
     </form>
   </section>`;
@@ -720,7 +720,7 @@ app.get('/stock', requireAuth, (req, res) => {
     <form method="post" action="/stock" class="row">
       <input name="name" required placeholder="Nom de la pièce">
       <input name="qty" type="number" min="0" value="1" style="max-width:90px">
-      <input name="unit_price" inputmode="decimal" placeholder="Prix ($)" style="max-width:110px">
+      <input name="unit_price" inputmode="decimal" placeholder="Prix (${esc(CURRENCIES[shop.currency].symbol)})" style="max-width:110px">
       <button class="btn" type="submit">Ajouter</button>
     </form></section>
   <section class="card">${rows || '<p class="muted">Aucune pièce en stock.</p>'}</section>`;
