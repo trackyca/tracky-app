@@ -77,3 +77,7 @@ input:focus,select:focus{outline:2px solid var(--teal);border-color:var(--teal)}
 .steptime{font-size:.83rem;color:var(--muted)}
 .notice{background:#e5f6ec;border:1.5px solid var(--green);color:#0d5c31;font-weight:700;border-radius:10px;padding:10px 12px;margin-top:6px;font-size:.95rem}
 @media (max-width:560px){ .stats{grid-template-columns:1fr 1fr 1fr} .stat strong{font-size:1.15rem} .hero h1{font-size:1.4rem} }
+
+.prices{width:100%;border-collapse:collapse;margin-top:8px}
+.prices th,.prices td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:.95rem}
+.prices th{color:var(--muted);font-weight:600}
