@@ -174,6 +174,33 @@ function trialInfo(shop) {
   if (plan === 'essai' && remaining <= 0) plan = 'expire';
   return { plan, remaining, elapsed };
 }
+// Délai de grâce après l'expiration, puis suspension du compte (données conservées)
+const GRACE_DAYS = 5;
+function accessInfo(shop) {
+  const ti = trialInfo(shop);
+  let expiredAt = null;
+  if (ti.plan === 'expire') {
+    const start = new Date(String(shop.plan_start).replace(' ', 'T') + 'Z');
+    expiredAt = shop.plan === 'essai'
+      ? new Date(start.getTime() + TRIAL_DAYS * 86400000)
+      : start;
+  }
+  let graceLeft = null, blocked = false;
+  if (expiredAt) {
+    const msLeft = expiredAt.getTime() + GRACE_DAYS * 86400000 - Date.now();
+    graceLeft = Math.max(0, Math.ceil(msLeft / 86400000));
+    blocked = msLeft <= 0;
+  }
+  return { plan: ti.plan, expiredAt, graceLeft, blocked };
+}
+// Contact d'activation (WhatsApp du propriétaire de la plateforme)
+const WHATSAPP_NUMBER = '14385318380';
+function waLink(shop) {
+  const text = shop && shop.name
+    ? `Bonjour Tracky, je suis ${shop.name}, je veux activer mon abonnement.`
+    : 'Bonjour Tracky, je veux activer mon abonnement.';
+  return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
+}
 function publicBase(req) {
   if (BASE_URL) return BASE_URL;
   const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0];
@@ -219,6 +246,19 @@ function requireAuth(req, res, next) {
   const shop = currentShop(req);
   if (!shop) return res.redirect('/connexion');
   req.shop = shop;
+  if (accessInfo(shop).blocked) {
+    return res.status(403).send(layout({
+      title: 'Compte suspendu', shop,
+      body: `
+  <section class="card narrow">
+    <h2>Compte suspendu</h2>
+    <p>Votre période d'essai (ou votre abonnement) est terminée depuis plus de ${GRACE_DAYS} jours.</p>
+    <p><strong>Vos données sont conservées</strong> — vos commandes et vos clients vous attendent. Dès le paiement reçu, votre compte est réactivé.</p>
+    <p><a class="btn big block" href="${waLink(shop)}" target="_blank" rel="noopener">Activer sur WhatsApp</a></p>
+    <form method="post" action="/deconnexion"><button class="btn ghost block" type="submit">Se déconnecter</button></form>
+  </section>`,
+    }));
+  }
   next();
 }
 function startSession(res, shopId) {
@@ -316,6 +356,7 @@ app.get('/', (req, res) => {
       <tr><th>Durée</th><th>CAD</th><th>EUR</th><th>MAD</th></tr>
       ${[1, 3, 6, 12].map(m => `<tr><td>${durationLabel(m)}</td><td>${esc(money(priceFor('CAD', m), 'CAD'))}</td><td>${esc(money(priceFor('EUR', m), 'EUR'))}</td><td>${esc(money(priceFor('MAD', m), 'MAD'))}</td></tr>`).join('')}
     </table>
+    <p><a class="btn" href="${waLink(null)}" target="_blank" rel="noopener">Activer sur WhatsApp</a></p>
   </section>`;
   res.send(layout({ title: 'Accueil', body }));
 });
@@ -481,10 +522,11 @@ app.get('/app', requireAuth, (req, res) => {
   ).all(shop.id);
   const statuses = STATUSES[shop.mode];
   const ti = trialInfo(shop);
+  const ai = accessInfo(shop);
   const planNote = ti.plan === 'actif'
     ? '<div class="flash ok">Abonnement actif. Merci !</div>'
     : ti.plan === 'expire'
-      ? '<div class="flash err">Votre essai gratuit est terminé. Contactez Tracky pour activer votre abonnement.</div>'
+      ? `<div class="flash err">Votre essai gratuit est terminé. Il vous reste <strong>${ai.graceLeft} jour(s)</strong> pour activer avant la suspension du compte (vos données seront conservées). <a href="${waLink(shop)}" target="_blank" rel="noopener"><strong>Activer sur WhatsApp</strong></a></div>`
       : `<div class="flash ok">Essai gratuit : il vous reste <strong>${ti.remaining} jour(s)</strong>.</div>`;
   const rows = recent.map(j => `
     <a class="jobrow" href="/commandes/${j.id}">
@@ -719,7 +761,8 @@ app.get('/compte', requireAuth, (req, res) => {
       <tr><th>Durée</th><th>Prix (${esc((CURRENCIES[shop.currency] || CURRENCIES.CAD).symbol)})</th></tr>
       ${[1, 3, 6, 12].map(m => `<tr><td>${durationLabel(m)}</td><td>${esc(money(priceFor(shop.currency, m), shop.currency))}</td></tr>`).join('')}
     </table>
-    <p class="muted">Pour activer ou renouveler : payez, puis contactez Tracky — l'activation se fait sous 24 h.</p>
+    <p><a class="btn" href="${waLink(shop)}" target="_blank" rel="noopener">Activer sur WhatsApp</a></p>
+    <p class="muted">Après le paiement, l'activation se fait sous 24 h. Après la fin de l'essai, vous avez ${GRACE_DAYS} jours pour activer avant la suspension du compte — vos données sont toujours conservées.</p>
   </section>
   <section class="card">
     <h2>Profil du commerce</h2>
@@ -777,7 +820,7 @@ app.get('/admin', (req, res) => {
   const rows = shops.map(s => {
     const ti = trialInfo(s);
     return `<div class="jobrow"><span><strong>${esc(s.name)}</strong> — ${esc(s.email)}<br>
-      <small class="muted">${esc(TRADES[s.trade].label)} · ${esc(s.mode)} · plan effectif : ${esc(ti.plan)} (${ti.remaining} j d'essai restants)</small></span>
+      <small class="muted">${esc(TRADES[s.trade].label)} · ${esc(s.mode)} · plan effectif : ${esc(ti.plan)} (${ti.remaining} j d'essai restants)${accessInfo(s).blocked ? ' · <strong>SUSPENDU</strong>' : ''}</small></span>
       <form method="post" action="/admin/plan" class="row">
         <input type="hidden" name="shop_id" value="${s.id}">
         <select name="plan">
