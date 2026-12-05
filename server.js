@@ -762,7 +762,7 @@ app.get('/compte', requireAuth, (req, res) => {
       ${[1, 3, 6, 12].map(m => `<tr><td>${durationLabel(m)}</td><td>${esc(money(priceFor(shop.currency, m), shop.currency))}</td></tr>`).join('')}
     </table>
     <p><a class="btn" href="${waLink(shop)}" target="_blank" rel="noopener">Activer sur WhatsApp</a></p>
-    <p class="muted">Après le paiement, l'activation se fait sous 24 h. Après la fin de l'essai, vous avez ${GRACE_DAYS} jours pour activer avant la suspension du compte — vos données sont toujours conservées.</p>
+    <p class="flash warn">Après le paiement, l'activation se fait sous 24 h. Après la fin de l'essai, vous avez ${GRACE_DAYS} jours pour activer avant la suspension du compte — vos données sont toujours conservées.</p>
   </section>
   <section class="card">
     <h2>Profil du commerce</h2>
